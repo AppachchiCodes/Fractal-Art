@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Fractal Canvas + Recorder</title>
+  <style>
+    html,body{height:100%;margin:0;background:#000;color:#fff;font-family:system-ui,-apple-system,Segoe UI,Roboto,'Helvetica Neue',Arial}
+    canvas{display:block;width:100vw;height:100vh}
+    #controls{position:fixed;left:12px;top:12px;z-index:10;background:rgba(0,0,0,0.45);padding:10px;border-radius:8px;border:1px solid rgba(255,255,255,0.06)}
+    #controls input, #controls button{margin-left:6px}
+    #notice{font-size:12px;opacity:0.9;margin-top:6px}
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <div id="controls">
+    <button id="startBtn">Start Recording</button>
+    <button id="stopBtn" disabled>Stop Recording</button>
+    <button id="downloadBtn" disabled>Download</button>
+    <label style="margin-left:8px">FPS <input id="fps" type="number" value="30" min="1" max="60" style="width:60px"></label>
+    <div id="notice">Tip: Use Chrome or Firefox for best recording support. Safari may not support WebM recording.</div>
+  </div>
+
+  <script>
+  // --- WebGL shader sources (vertex + fragment) ---
+  const vsSource = `attribute vec2 a_pos; varying vec2 v_uv; void main(){ v_uv = a_pos * 0.5 + 0.5; gl_Position = vec4(a_pos, 0.0, 1.0); }`;
+
+  // Fragment shader: animated Julia set with smooth coloring
+  const fsSource = `precision highp float;
+  varying vec2 v_uv;
+  uniform vec2 u_resolution;
+  uniform float u_time;
+
+  #define MAX_ITER 300
+
+  // simple palette
+  vec3 palette(float t){
+    return 0.5 + 0.5 * cos(6.28318 * (vec3(0.0,0.33,0.67) + t * 0.8));
+  }
+
+  void main(){
+    vec2 uv = (v_uv - 0.5) * vec2(u_resolution.x/u_resolution.y, 1.0);
+
+    // animated complex parameter for Julia set
+    float t = u_time * 0.4;
+    vec2 c = vec2(-0.8 + 0.6 * cos(t * 0.9), 0.156 + 0.5 * sin(t * 0.6));
+
+    // optional gentle zoom/pan
+    float zoom = 1.0 + 0.5 * sin(u_time * 0.12);
+    vec2 z = uv * zoom * 1.4;
+
+    int i;
+    vec2 z0 = z;
+    for(int iter = 0; iter < MAX_ITER; iter++){
+      float x = (z.x*z.x - z.y*z.y) + c.x;
+      float y = (2.0*z.x*z.y) + c.y;
+      z = vec2(x,y);
+      if(dot(z,z) > 4.0){ i = iter; break; }
+      if(iter == MAX_ITER-1) i = MAX_ITER;
+    }
+
+    float norm = float(i) / float(MAX_ITER);
+
+    // smooth approximation (refine using last z)
+    float smooth = norm;
+    if(i < MAX_ITER){
+      float mu = float(i) - log2(0.5*log(dot(z,z)));
+      smooth = mu / float(MAX_ITER);
+    }
+
+    vec3 col = palette(smooth + 0.08);
+
+    // darken points inside the set
+    if(i == MAX_ITER) col *= 0.02;
+
+    gl_FragColor = vec4(col, 1.0);
+  }
+  `;
+
+  // --- helper functions to compile shaders and link program ---
+  function createShader(gl, type, source){
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, source);
+    gl.compileShader(sh);
+    if(!gl.getShaderParameter(sh, gl.COMPILE_STATUS)){
+      console.error('Shader compile error:', gl.getShaderInfoLog(sh));
+      gl.deleteShader(sh);
+      return null;
+    }
+    return sh;
+  }
+
+  function createProgram(gl, vsSource, fsSource){
+    const vs = createShader(gl, gl.VERTEX_SHADER, vsSource);
+    const fs = createShader(gl, gl.FRAGMENT_SHADER, fsSource);
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    if(!gl.getProgramParameter(prog, gl.LINK_STATUS)){
+      console.error('Program link error:', gl.getProgramInfoLog(prog));
+      return null;
+    }
+    return prog;
+  }
+
+  // --- setup canvas / gl ---
+  const canvas = document.getElementById('c');
+  const gl = canvas.getContext('webgl');
+  if(!gl){
+    document.body.innerHTML = '<div style="padding:20px;color:#fff">WebGL not supported in this browser.</div>';
+    throw new Error('WebGL not supported');
+  }
+
+  const program = createProgram(gl, vsSource, fsSource);
+  gl.useProgram(program);
+
+  // fullscreen triangle strip
+  const posBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
+  const positions = new Float32Array([ -1,-1,  1,-1,  -1,1,  -1,1,  1,-1,  1,1 ]);
+  gl.bufferData(gl.ARRAY_BUFFER, positions, gl.STATIC_DRAW);
+
+  const aPosLoc = gl.getAttribLocation(program, 'a_pos');
+  gl.enableVertexAttribArray(aPosLoc);
+  gl.vertexAttribPointer(aPosLoc, 2, gl.FLOAT, false, 0, 0);
+
+  const uResolutionLoc = gl.getUniformLocation(program, 'u_resolution');
+  const uTimeLoc = gl.getUniformLocation(program, 'u_time');
+
+  // handle resize and HiDPI
+  function resize(){
+    const dpr = window.devicePixelRatio || 1;
+    const width = Math.floor(window.innerWidth * dpr);
+    const height = Math.floor(window.innerHeight * dpr);
+    if(canvas.width !== width || canvas.height !== height){
+      canvas.width = width;
+      canvas.height = height;
+      canvas.style.width = window.innerWidth + 'px';
+      canvas.style.height = window.innerHeight + 'px';
+      gl.viewport(0,0,canvas.width, canvas.height);
+    }
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // animation loop
+  let start = performance.now();
+  function render(now){
+    const t = (now - start) / 1000;
+    gl.uniform2f(uResolutionLoc, canvas.width, canvas.height);
+    gl.uniform1f(uTimeLoc, t);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+    requestAnimationFrame(render);
+  }
+  requestAnimationFrame(render);
+
+  // --- MediaRecorder setup ---
+  let recorder = null;
+  let recordedChunks = [];
+  let recordedBlob = null;
+
+  const startBtn = document.getElementById('startBtn');
+  const stopBtn = document.getElementById('stopBtn');
+  const downloadBtn = document.getElementById('downloadBtn');
+  const fpsInput = document.getElementById('fps');
+
+  startBtn.addEventListener('click', () => {
+    const fps = Math.max(1, Math.min(60, parseInt(fpsInput.value) || 30));
+    const stream = canvas.captureStream(fps);
+    recordedChunks = [];
+    try{
+      recorder = new MediaRecorder(stream, { mimeType: 'video/webm; codecs=vp9' });
+    }catch(e){
+      // fallback to default
+      recorder = new MediaRecorder(stream);
+    }
+    recorder.ondataavailable = (ev) => { if(ev.data && ev.data.size) recordedChunks.push(ev.data); };
+    recorder.onstop = () => {
+      recordedBlob = new Blob(recordedChunks, { type: 'video/webm' });
+      downloadBtn.disabled = false;
+      console.log('Recording stopped — size:', recordedBlob.size);
+    };
+    recorder.start();
+    startBtn.disabled = true; stopBtn.disabled = false; downloadBtn.disabled = true;
+    console.log('Recording started at', fps, 'FPS');
+  });
+
+  stopBtn.addEventListener('click', () => {
+    if(recorder && recorder.state === 'recording') recorder.stop();
+    startBtn.disabled = false; stopBtn.disabled = true;
+  });
+
+  downloadBtn.addEventListener('click', () => {
+    if(!recordedBlob) return;
+    const url = URL.createObjectURL(recordedBlob);
+    const a = document.createElement('a');
+    a.href = url; a.download = 'fractal.webm'; a.style.display = 'none';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url), 2000);
+  });
+
+  // helpful keyboard shortcuts: space to start/stop
+  window.addEventListener('keydown', (e) => {
+    if(e.code === 'Space'){
+      if(startBtn.disabled) stopBtn.click(); else startBtn.click();
+      e.preventDefault();
+    }
+  });
+
+  </script>
+</body>
+</html>
