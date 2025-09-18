@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Fractal Tree Animation</title>
+  <style>
+    body {
+      margin: 0;
+      background: #111; /* dark background for contrast */
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+    }
+    canvas {
+      display: block;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- p5.js library -->
+  <script src="https://cdn.jsdelivr.net/npm/p5@1.7.0/lib/p5.min.js"></script>
+  <script>
+    let angle;
+
+    function setup() {
+      createCanvas(400, 400);
+      angle = PI / 4;
+      stroke(255);
+    }
+
+    function draw() {
+      clear();
+      translate(width / 2, height);
+      angle = map(sin(frameCount * 0.01), -1, 1, PI / 2, PI / 16); // sway angle
+      branch(100);
+    }
+
+    function branch(len) {
+      line(0, 0, 0, -len);
+      translate(0, -len);
+      if (len > 4) {
+        push();
+        rotate(angle);
+        branch(len * 0.67);
+        pop();
+        push();
+        rotate(-angle);
+        branch(len * 0.67);
+        pop();
+      }
+    }
+  </script>
+
+</body>
+</html>

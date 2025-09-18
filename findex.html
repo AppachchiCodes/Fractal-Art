@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Animated Fractal Tree</title>
+  <style>
+    body {
+      margin: 0;
+      background: #0a1a2f;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+    }
+    canvas {
+      display: block;
+    }
+  </style>
+</head>
+<body>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
+<script>
+let angle;
+let depth = 0;
+let maxDepth = 10;
+
+function setup() {
+  createCanvas(600, 600);
+  stroke(255);
+  frameRate(5); // slow down growth
+}
+
+function draw() {
+  background('#0a1a2f');
+  translate(width / 2, height);
+  angle = PI / 4; // 45 degrees
+  branch(120, depth);
+  
+  if (depth < maxDepth) {
+    depth++;
+  }
+}
+
+function branch(len, level) {
+  line(0, 0, 0, -len);
+  translate(0, -len);
+
+  if (level > 0) {
+    push();
+    rotate(angle);
+    branch(len * 0.7, level - 1);
+    pop();
+
+    push();
+    rotate(-angle);
+    branch(len * 0.7, level - 1);
+    pop();
+  }
+}
+</script>
+</body>
+</html>
